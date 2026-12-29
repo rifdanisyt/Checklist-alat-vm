@@ -1,0 +1,128 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Inventaris Alat Maintenance VM</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#0b3341"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="claude:search" content="Aplikasi inventaris dan checklist harian alat maintenance kendaraan. Mencatat kondisi alat, peminjaman, riwayat pemeriksaan, dan ekspor Excel.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<style>
+:root{--bg:#eef1f3;--card:#fff;--tx:#17232b;--mut:#64747f;--ln:#d5dde2;--ac:#0d5c75;box-sizing:border-box;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10181d;--card:#19242b;--tx:#e6edf1;--mut:#93a4ae;--ln:#2e3d47;--ac:#3fa3c2;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10181d;--card:#19242b;--tx:#e6edf1;--mut:#93a4ae;--ln:#2e3d47;--ac:#3fa3c2;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,sans-serif;display:flex;min-height:100vh}
+nav{width:210px;background:#0b3341;padding:14px 8px;flex:none}nav b{color:#fff;display:block;padding:0 10px 12px}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;color:#cfe0e7}nav .on{background:#f2b705;color:#17232b}
+main{flex:1;padding:20px;min-width:0}h1{font-size:21px;margin:0 0 14px}
+button,input,select{font:inherit;padding:7px 10px;border:1px solid var(--ln);border-radius:6px;background:var(--card);color:var(--tx)}
+button{cursor:pointer}.p{background:var(--ac);border-color:var(--ac);color:#fff}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.c{background:var(--card);border:1px solid var(--ln);border-radius:8px;padding:12px}.c strong{font-size:26px;display:block}
+.w{overflow-x:auto;background:var(--card);border:1px solid var(--ln);border-radius:8px}
+table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid var(--ln);text-align:left;vertical-align:top}th{color:var(--mut);white-space:nowrap}
+td input[type=number]{width:62px}
+.b{padding:2px 8px;border-radius:99px;font-size:12px;white-space:nowrap;color:#fff}.g{background:#188a4a}.y{background:#e8b500;color:#222}.r{background:#c9362c}.o{background:#d86a12}.u{background:#2769c4}.n{background:#78858d}
+dialog{background:var(--card);color:var(--tx);border:1px solid var(--ln);border-radius:10px;width:min(420px,94vw)}dialog label{display:block;margin:8px 0}dialog label>*{width:100%}
+.ck{width:24px;height:24px}.meter{height:9px;background:var(--ln);border-radius:9px;overflow:hidden}.meter i{display:block;height:100%;background:#188a4a}
+@media(max-width:760px){body{display:block}nav{width:auto;display:flex;overflow-x:auto}nav b{display:none}nav button{white-space:nowrap;width:auto}main{padding:12px}}
+@media print{nav,.bar,button{display:none}body{display:block}}
+</style></head><body><nav id="nav"></nav><main id="m"></main><dialog id="d"></dialog>
+<script>
+const KEY='vm-alat-v1',$=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const iso=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)},fd=s=>s?s.slice(0,10).split('-').reverse().join('/'):'-';
+const seed=[['Mesin las',1,'unit'],['Grinda tangan',1,'unit'],['Ragum Tekiro',1,'unit'],['Bor tangan',1,'unit'],['Kaca mata las',2,'pcs'],['Kedok las',1,'pcs'],['Kunci pas 18/19, 13/16, 14/17, 22/24',4,'pcs'],['Kunci shock ½"',1,'set'],['Kunci shock ½" 12,13,19,21,22,23,27,30,32',9,'pcs'],['Kunci Tekiro 1/2 - 24pcs',2,'set'],['Kunci ring pas Tekiro 8" - 24"',1,'set'],['Kunci ring pas Tekiro 11-32',1,'set'],['Kunci torsi',1,'pcs'],['Kunci L 3/8, 5/16, 1/4, 3, 2',1,'set'],['Kunci L 6',2,'pcs'],['Kunci L 5',1,'pcs'],['Kunci bintang',1,'set'],['Kunci roda & gagang 30,32,36,41',5,'pcs'],['Kunci C (cek nama)',4,'pcs']];
+let S,okStore=true;
+const fresh=()=>({items:seed.map((x,i)=>({id:i+1,code:'VM-'+String(i+1).padStart(3,'0'),name:x[0],qty:x[1],unit:x[2],cat:i<4?'Mesin':i<6?'APD Las':'Kunci',loc:'',note:'',min:0})),loans:[],checks:{},audit:[],user:''});
+let DB,pic='';
+const store=m=>DB.transaction('kv',m).objectStore('kv');
+const fail=()=>{okStore=false;alertBox('Penyimpanan gagal. Data terbaru belum tersimpan. Segera unduh backup.')};
+function save(msg){if(msg)S.audit.unshift({t:new Date().toLocaleString('id-ID'),u:S.user||'-',a:msg});S.audit=S.audit.slice(0,500);try{const t=store('readwrite').transaction;t.objectStore('kv').put(S,KEY);t.onerror=t.onabort=fail}catch(e){fail()}}
+let page='Dashboard',date=iso(),q='',cat='',sort='code',from='',to='';
+const pages=['Dashboard','Daily Checklist','Master Inventory','Peminjaman','Riwayat','Laporan & Export','Pengaturan'];
+const borrowed=id=>S.loans.filter(l=>l.item==id&&!l.ret).reduce((a,l)=>a+l.qty,0);
+const lstat=l=>l.ret?'Returned':l.due<iso()?'Overdue':'Borrowed';
+function row(i,d=date){const c=S.checks[d],s=c&&c.rows[i.id];if(c&&c.done&&s)return s;
+ let base=s;if(!base){const k=Object.keys(S.checks).filter(k=>k<d&&S.checks[k].rows[i.id]).sort().pop();base=k?{...S.checks[k].rows[i.id],ok:false,note:'',img:''}:{r:0,m:0,t:0}}
+ const x={code:i.code,name:i.name,qty:i.qty,unit:i.unit,r:base.r,m:base.m,t:base.t,note:base.note||'',miss:base.miss||'',img:base.img||'',ok:!!base.ok,b:borrowed(i.id)};x.a=x.qty-x.b-x.r-x.m-x.t;return x}
+const latest=i=>row(i,Object.keys(S.checks).sort().pop()>iso()?Object.keys(S.checks).sort().pop():iso());
+const badge=x=>{const[c,t]=!x.ok?['n','Belum diperiksa']:x.m?['r','Hilang']:x.r?['o','Rusak']:x.t?['u','Perbaikan']:x.b?['y','Dipinjam']:['g','Tersedia'];return`<span class="b ${c}">${t}</span>`};
+const table=(h,r)=>`<div class="w"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${r.join('')||`<tr><td colspan="${h.length}">Belum ada data.</td></tr>`}</table></div>`;
+const tr=a=>`<tr>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`;
+const btn=(t,a,id='',c='')=>`<button class="${c}" data-a="${a}" data-id="${id}">${t}</button>`;
+const filtered=()=>S.items.filter(i=>(i.name+i.code).toLowerCase().includes(q.toLowerCase())&&(!cat||i.cat==cat)).sort((a,b)=>sort=='qty'?b.qty-a.qty:a[sort].localeCompare(b[sort]));
+const filters=()=>`<input id="q" placeholder="Cari nama atau kode" value="${esc(q)}"><select id="cat"><option value="">Semua kategori</option>${[...new Set(S.items.map(i=>i.cat))].map(c=>`<option ${c==cat?'selected':''}>${esc(c)}</option>`).join('')}</select>`;
+const inRange=d=>(!from||d>=from)&&(!to||d<=to);
+const sum=(rows,k)=>rows.reduce((a,x)=>a+x[k],0);
+const views={
+'Dashboard'(){const L=S.items.map(latest),td=S.items.filter(i=>row(i,iso()).ok).length,pct=S.items.length?Math.round(td/S.items.length*100):0;
+ const st=[['Jenis alat',L.length],['Total unit',sum(L,'qty')],['Tersedia',sum(L,'a'),'g'],['Dipinjam',sum(L,'b'),'y'],['Rusak',sum(L,'r'),'o'],['Hilang',sum(L,'m'),'r'],['Perbaikan',sum(L,'t'),'u']];
+ const al=[];S.items.forEach(i=>{const x=latest(i);if(x.m)al.push(['r',`${i.name}: ${x.m} hilang`]);if(x.r)al.push(['o',`${i.name}: ${x.r} rusak`]);if(x.a<i.min)al.push(['y',`${i.name}: stok ${x.a}, minimum ${i.min}`])});
+ S.loans.filter(l=>lstat(l)=='Overdue').forEach(l=>al.push(['r',`${l.name} terlambat (${l.who})`]));
+ return`<div class="cards">${st.map(s=>`<div class="c">${s[2]?`<span class="b ${s[2]}">${s[0]}</span>`:s[0]}<strong>${s[1]}</strong></div>`).join('')}</div>
+ <div class="c">Diperiksa hari ini: ${td} dari ${S.items.length} jenis (${pct}%)<div class="meter"><i style="width:${pct}%"></i></div></div><h3>Komposisi unit</h3>
+ ${st.slice(2).map(s=>`<div>${s[0]} (${s[1]})<div class="meter"><i class="${s[2]}" style="width:${s[1]/(sum(L,'qty')||1)*100}%"></i></div></div>`).join('')}
+ <h3>Peringatan</h3>${al.map(a=>`<p><span class="b ${a[0]}">!</span> ${esc(a[1])}</p>`).join('')||'<p>Tidak ada peringatan.</p>'}`},
+'Daily Checklist'(){const c=S.checks[date],lock=c&&c.done,list=filtered(),n=S.items.filter(i=>row(i).ok).length;
+ const inp=(i,k,v)=>`<input type="number" min="0" data-k="${k}" data-id="${i}" value="${v}" ${lock?'disabled':''}>`;
+ return`<div class="bar"><input type="date" id="date" value="${date}" max="${iso()}"><input id="user" placeholder="Nama petugas" value="${esc(c?c.by:S.user)}" ${lock?'disabled':''}>${filters()}</div>
+ <div class="bar">${lock?'Pemeriksaan sudah selesai. '+btn('Buka kembali','reopen'):btn('Simpan Checklist','save','','p')+btn('Tandai Semua Tersedia','all')+btn('Reset Pemeriksaan','reset')+btn('Selesaikan Pemeriksaan','done','','p')}<b>${n} / ${S.items.length} diperiksa</b></div>`
+ +table(['Ada','Alat','Status','Masalah?'],(lock?Object.keys(c.rows):list.map(i=>i.id)).map(id=>{const x=lock?c.rows[id]:row(S.items.find(i=>i.id==id));
+ const info=[x.b&&`dipinjam ${x.b}`,x.r&&`rusak ${x.r}`,x.m&&`hilang ${x.m}`,x.t&&`perbaikan ${x.t}`,x.miss&&`tidak ada: ${x.miss}`,x.note].filter(Boolean).join(', ');
+ return tr([`<input type="checkbox" class="ck" aria-label="Sudah dicek" data-k="ok" data-id="${id}" ${x.ok?'checked':''} ${lock?'disabled':''}>`,`${esc(x.name)}<br><small>${x.qty} ${esc(x.unit)}${info?' · '+esc(info):''}</small>`+(x.img?`<br><img src="${esc(x.img)}" width="56" alt="Bukti" data-a="foto" data-id="${id}">`:''),badge(x),lock?'':btn('Pilih','one',id)])}))},
+'Master Inventory'(){return`<div class="bar">${btn('Tambah alat','edit','','p')}${filters()}<select id="sort">${[['code','Urut kode'],['name','Urut nama'],['qty','Urut jumlah']].map(o=>`<option value="${o[0]}" ${o[0]==sort?'selected':''}>${o[1]}</option>`).join('')}</select></div>`
+ +table(['Kode','Nama','Kategori','Jumlah','Lokasi','Keterangan','Aksi'],filtered().map(i=>tr([esc(i.code),esc(i.name),esc(i.cat),`${i.qty} ${esc(i.unit)}`,esc(i.loc),esc(i.note),btn('Edit','edit',i.id)+btn('Hapus','del',i.id)])))},
+'Peminjaman'(){return`<div class="bar">${btn('Catat peminjaman','loan','','p')}</div>`+table(['Alat','Jumlah','Peminjam','Departemen','Pinjam','Rencana kembali','Aktual kembali','Status'],S.loans.map(l=>tr([esc(l.name),l.qty,esc(l.who),esc(l.dept),fd(l.date),fd(l.due),l.ret?fd(l.ret):btn('Kembalikan','ret',l.id),`<span class="b ${{Returned:'g',Overdue:'r',Borrowed:'y'}[lstat(l)]}">${lstat(l)}</span>`])))},
+'Riwayat'(){const ks=Object.keys(S.checks).sort().reverse();return table(['Tanggal','Petugas','Diperiksa','Tersedia','Dipinjam','Rusak','Hilang','Perbaikan','Perubahan vs sebelumnya','Catatan',''],ks.map((k,n)=>{const c=S.checks[k],R=Object.values(c.rows),p=S.checks[ks[n+1]];
+ const diff=p?Object.entries(c.rows).flatMap(([id,x])=>{const o=p.rows[id];if(!o)return[x.name+': alat baru'];const t=[['qty','total'],['a','tersedia'],['b','dipinjam'],['r','rusak'],['m','hilang'],['t','perbaikan']].filter(f=>o[f[0]]!=x[f[0]]).map(f=>`${f[1]} ${o[f[0]]}→${x[f[0]]}`);return t.length?[x.name+': '+t.join(', ')]:[]}):[];
+ return tr([fd(k)+(c.done?'':' (draf)'),esc(c.by),R.filter(x=>x.ok).length+'/'+R.length,sum(R,'a'),sum(R,'b'),sum(R,'r'),sum(R,'m'),sum(R,'t'),diff.map(esc).join('<br>')||'-',R.filter(x=>x.note).map(x=>esc(x.name+': '+x.note)).join('<br>'),btn('Lihat','view',k)])}))},
+'Laporan & Export'(){return`<div class="bar">Dari <input type="date" id="from" value="${from}"> sampai <input type="date" id="to" value="${to}">${btn('Export Excel periode','xls','','p')}${btn('Export semua riwayat','xls','all')}</div><p>Untuk satu tanggal, isi kedua kolom dengan tanggal yang sama. Untuk cetak atau PDF, tekan Ctrl+P (di Claude: menu artifact, Export → PDF).</p>`+views.Riwayat().replace(/<button.*?<\/button>/g,'')},
+'Pengaturan'(){return`<p>Data tersimpan di browser perangkat ini saja. Unduh backup secara berkala.</p><div class="bar">${btn('Unduh backup','backup','','p')}<label>Pulihkan backup <input type="file" id="restore" accept=".json"></label></div><h3>Audit trail</h3>`+table(['Waktu','Petugas','Perubahan'],S.audit.map(a=>tr([a.t,esc(a.u),esc(a.a)])))}};
+function render(){$('#nav').innerHTML='<b>Maintenance VM ICP</b>'+pages.map(p=>btn(p,'go',p,p==page?'on':'')).join('');$('#m').innerHTML=`<h1>${page}</h1>`+views[page]()}
+function dialog(html,ok){const d=$('#d');d.innerHTML=`<form method="dialog">${html}<div class="bar"><button value="ok" class="p">${ok?'Simpan':'Tutup'}</button>${ok?'<button value="x" formnovalidate>Batal</button>':''}</div></form>`;d.returnValue='';d.onclose=()=>{if(d.returnValue=='ok'&&ok){ok(Object.fromEntries(new FormData(d.querySelector('form'))));render()}};d.showModal()}
+function alertBox(t){if($('#d').open)$('#d').close();setTimeout(()=>dialog(`<p>${esc(t)}</p>`))}
+const field=(l,n,v='',a='')=>`<label>${l}<input name="${n}" value="${esc(v)}" ${a}></label>`;
+function draft(){return S.checks[date]||(S.checks[date]={by:S.user,done:false,rows:{}})}
+function snapshot(){const c=draft();S.items.forEach(i=>c.rows[i.id]=row(i));return c}
+async function download(filename,data){const dl=window.claude&&await window.claude.use('downloads');try{if(dl)await dl.save({filename,data});else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click()}}catch(e){alertBox('File tidak terunduh. Coba lagi dan setujui unduhan.')}}
+async function excel(all){if(!window.ExcelJS)return alertBox('Library Excel gagal dimuat. Cek koneksi internet.');const w=new ExcelJS.Workbook(),ok=d=>all||inRange(d);
+ const add=(n,h,r)=>{const s=w.addWorksheet(n,{views:[{state:'frozen',ySplit:1}],pageSetup:{orientation:'landscape',fitToPage:true,fitToHeight:0}});s.addRow(h);s.addRows(r);s.columns.forEach((c,i)=>c.width=i==1?38:16);s.getRow(1).eachCell(c=>{c.font={bold:true,color:{argb:'FFFFFFFF'}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF0D5C75'}}});return s};
+ const days=Object.keys(S.checks).filter(ok).sort(),R=days.flatMap(k=>Object.values(S.checks[k].rows).map(x=>({...x,d:fd(k),by:S.checks[k].by})));
+ add('Master Inventory',['Kode','Nama Alat','Kategori','Jumlah','Satuan','Lokasi','Keterangan','Stok Minimum','Rincian Isi'],S.items.map(i=>[i.code,i.name,i.cat,i.qty,i.unit,i.loc,i.note,i.min,i.parts]));
+ add('Daily Checklist',['Tanggal','Nama Alat','Kode','Petugas','Inventaris','Tersedia','Dipinjam','Rusak','Hilang','Perbaikan','Diperiksa','Item Tidak Ada','Catatan'],R.map(x=>[x.d,x.name,x.code,x.by,x.qty,x.a,x.b,x.r,x.m,x.t,x.ok?'Ya':'Belum',x.miss,x.note]));
+ const E=add('Bukti Kerusakan',['Tanggal','Nama Alat','Petugas','Catatan','Foto'],[]);E.getColumn(5).width=34;
+ R.filter(x=>x.img).forEach(x=>{const n=E.addRow([x.d,x.name,x.by,x.note]).number;E.getRow(n).height=130;E.addImage(w.addImage({base64:x.img,extension:'jpeg'}),{tl:{col:4,row:n-1},ext:{width:220,height:165}})});
+ add('Borrowing History',['Tgl Pinjam','Nama Alat','Jumlah','Peminjam','Departemen','Rencana Kembali','Aktual Kembali','Status'],S.loans.filter(l=>ok(l.date)).map(l=>[fd(l.date),l.name,l.qty,l.who,l.dept,fd(l.due),fd(l.ret),lstat(l)]));
+ const L=S.items.map(latest);add('Summary Report',['Ringkasan','Kondisi terkini'],[['Jenis alat',L.length],...[['Total unit','qty'],['Tersedia','a'],['Dipinjam','b'],['Rusak','r'],['Hilang','m'],['Perbaikan','t']].map(f=>[f[0],sum(L,f[1])])]);
+ download(`Laporan-Alat-VM-${iso()}.xlsx`,new Blob([await w.xlsx.writeBuffer()]))}
+const acts={
+foto:id=>dialog(`<img src="${esc(S.checks[date].rows[id].img)}" style="width:100%" alt="Bukti kerusakan">`),
+one:id=>{const i=S.items.find(x=>x.id==id),x=row(i),P=(i.parts||'').split(';').map(v=>v.trim()).filter(Boolean),gone=(x.miss||'').split('; ');pic=x.img;
+ const num=(l,n,v)=>field(l,n,v,'type="number" min="0"');
+ dialog(`<h3>${esc(i.name)}</h3><p>Inventaris ${i.qty}, dipinjam ${x.b}</p>${P.length?'<p>Hilangkan centang jika tidak ada:</p>'+P.map((v,n)=>`<span style="display:inline-block;margin:4px 10px 4px 0"><input type="checkbox" name="p${n}" ${gone.includes(v)?'':'checked'}> ${esc(v)}</span>`).join(''):''}${'<p><b>Dipinjam sekarang</b> (kosongkan jika tidak ada)</p>'+num('Jumlah dipinjam','lq',0)+field('Nama peminjam','who')+field('Departemen','dept')+field('Rencana kembali','due',date,'type="date"')+num('Rusak','r',x.r)}${num('Hilang','m',x.m)}${num('Dalam perbaikan','t',x.t)}${field('Catatan','note',x.note)}<label>Foto bukti kerusakan<input type="file" id="pic" accept="image/*"></label><img id="prev" src="${esc(pic)}" style="max-width:100%" alt="">${pic?'<p><input type="checkbox" name="nopic"> Hapus foto</p>':''}`,f=>{
+  const miss=P.filter((v,n)=>!f['p'+n]);let r=+f.r||0,m=+f.m||0,t=+f.t||0;
+  if(miss.length&&!r&&!m&&!t)m=Math.max(0,Math.min(i.qty==P.length?miss.length:1,i.qty-x.b));
+  if(r+m+t+x.b>i.qty)return alertBox('Total kondisi melebihi inventaris.');
+  const lq=+f.lq||0;if(lq){if(!f.who.trim())return alertBox('Isi nama peminjam.');if(lq+r+m+t+x.b>i.qty)return alertBox('Jumlah dipinjam melebihi stok.');S.loans.unshift({item:i.id,qty:lq,who:f.who,dept:f.dept,date,due:f.due||date,id:Date.now(),name:i.name,ret:''});x.b+=lq;S.audit.unshift({t:new Date().toLocaleString('id-ID'),u:S.user||'-',a:`Pinjam ${lq} ${i.name} oleh ${f.who}`})}
+  if(f.nopic)pic='';
+  Object.assign(x,{r,m,t,note:f.note,miss:miss.join('; '),img:pic,ok:true,a:i.qty-x.b-r-m-t});draft().rows[id]=x;save(`Periksa ${i.name}: rusak ${r}, hilang ${m}, perbaikan ${t} (${fd(date)})`)})},
+go:p=>page=p,view:k=>{date=k;page='Daily Checklist'},
+save:()=>{const c=snapshot();if(!c.by.trim())return alertBox('Isi nama petugas dulu.');save('Simpan checklist '+fd(date));alertBox('Checklist tersimpan.')},
+done:()=>{const c=snapshot();if(!c.by.trim())return alertBox('Isi nama petugas dulu.');const left=Object.values(c.rows).filter(x=>!x.ok).length;if(left)return alertBox(left+' alat belum diperiksa.');if(Object.values(c.rows).some(x=>x.a<0))return alertBox('Ada jumlah kondisi melebihi inventaris.');c.done=true;save('Selesaikan pemeriksaan '+fd(date))},
+reopen:()=>{draft().done=false;save('Buka kembali pemeriksaan '+fd(date))},
+all:()=>{const c=snapshot();Object.values(c.rows).forEach(x=>{x.r=x.m=x.t=0;x.miss='';x.a=x.qty-x.b;x.ok=true});save('Tandai semua tersedia '+fd(date))},
+reset:()=>dialog('<p>Reset pemeriksaan tanggal ini?</p>',()=>{delete S.checks[date];save('Reset pemeriksaan '+fd(date))}),
+edit:id=>{const i=S.items.find(x=>x.id==id)||{},nx=Math.max(0,...S.items.map(x=>x.id))+1;dialog(field('Kode','code',i.code||'VM-'+String(nx).padStart(3,'0'),'required')+field('Nama alat','name',i.name,'required')+field('Kategori','cat',i.cat||'Kunci','required')+field('Jumlah','qty',i.qty??1,'type="number" min="0" required')+field('Satuan','unit',i.unit||'pcs','required')+field('Lokasi','loc',i.loc)+field('Keterangan','note',i.note)+field('Rincian isi (pisahkan dengan ;)','parts',i.parts)+field('Stok minimum','min',i.min??0,'type="number" min="0"'),f=>{f.qty=+f.qty;f.min=+f.min;if(S.items.some(x=>x.id!=i.id&&x.code==f.code))return alertBox('Kode alat sudah dipakai.');const x=i.id&&latest(i);if(x&&f.qty<x.b+x.r+x.m+x.t)return alertBox('Jumlah lebih kecil dari unit yang dipinjam/rusak/hilang.');const msg=i.id?`Ubah ${f.name}: jumlah ${i.qty}→${f.qty}`:'Tambah '+f.name;i.id?Object.assign(i,f):S.items.push({id:nx,...f});save(msg)})},
+del:id=>{const i=S.items.find(x=>x.id==id);if(borrowed(id))return alertBox('Alat masih dipinjam, belum bisa dihapus.');dialog(`<p>Hapus ${esc(i.name)}?</p>`,()=>{S.items=S.items.filter(x=>x!=i);save('Hapus '+i.name)})},
+loan:()=>dialog(`<label>Alat<select name="item">${S.items.map(i=>`<option value="${i.id}">${esc(i.name)} (tersedia ${latest(i).a})</option>`).join('')}</select></label>`+field('Jumlah','qty',1,'type="number" min="1" required')+field('Nama peminjam','who','','required')+field('Departemen','dept','','required')+field('Tanggal pinjam','date',iso(),'type="date" required')+field('Rencana kembali','due',iso(),'type="date" required'),f=>{const i=S.items.find(x=>x.id==f.item);f.qty=+f.qty;if(f.qty>latest(i).a)return alertBox('Jumlah melebihi stok tersedia.');if(f.due<f.date)return alertBox('Rencana kembali sebelum tanggal pinjam.');S.loans.unshift({...f,id:Date.now(),name:i.name,ret:''});save(`Pinjam ${f.qty} ${i.name} oleh ${f.who}`)}),
+ret:id=>{const l=S.loans.find(x=>x.id==id);l.ret=iso();save('Kembali: '+l.name+' dari '+l.who)},
+xls:a=>excel(a=='all'),backup:()=>download(`backup-alat-${iso()}.json`,JSON.stringify(S))};
+document.onclick=e=>{const b=e.target.closest('[data-a]');if(b){acts[b.dataset.a](b.dataset.id);render()}};
+document.onchange=e=>{const t=e.target,{k,id}=t.dataset;
+ if(t.id=='pic'){const f=t.files[0];if(!f)return;const im=new Image();im.onload=()=>{const z=Math.min(1,900/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*z;c.height=im.height*z;c.getContext('2d').drawImage(im,0,0,c.width,c.height);pic=c.toDataURL('image/jpeg',.7);$('#prev').src=pic;URL.revokeObjectURL(im.src)};im.onerror=()=>{t.value=''};im.src=URL.createObjectURL(f);return}
+ if(k){const c=draft(),i=S.items.find(x=>x.id==id),x=c.rows[id]||row(i);if(k=='ok')x.ok=t.checked;else if(k=='note')x.note=t.value;else{const v=Math.max(0,Math.floor(+t.value||0)),o=x[k];x[k]=v;if(x.b+x.r+x.m+x.t>x.qty){x[k]=o;alertBox('Total kondisi melebihi inventaris ('+x.qty+').')}else{x.ok=true;if(v!=o)S.audit.unshift({t:new Date().toLocaleString('id-ID'),u:c.by||'-',a:`${x.name} ${{r:'rusak',m:'hilang',t:'perbaikan'}[k]} ${o}→${v} (${fd(date)})`})}}x.a=x.qty-x.b-x.r-x.m-x.t;c.rows[id]=x;save()}
+ else if(t.id=='user'){S.user=t.value;if(S.checks[date])S.checks[date].by=t.value;save()}
+ else if(t.id=='date')date=t.value||iso();else if(t.id=='q')q=t.value;else if(t.id=='cat')cat=t.value;else if(t.id=='sort')sort=t.value;else if(t.id=='from')from=t.value;else if(t.id=='to')to=t.value;
+ else if(t.id=='restore'){t.files[0].text().then(s=>{const d=JSON.parse(s);if(!Array.isArray(d.items)||!Array.isArray(d.loans)||!d.checks)throw 0;dialog('<p>Ganti semua data dengan isi backup?</p>',()=>{S=d;save('Pulihkan backup')})}).catch(()=>alertBox('File backup tidak valid.'));return}else return;
+ setTimeout(render)};
+const PARTS={7:'18/19;13/16;14/17;22/24',9:'12;13;19;21;22;23;27;30;32',14:'3/8;5/16;1/4;3;2',18:'30;32;36;41;gagang'};
+function start(d){let o;try{o=JSON.parse(localStorage.getItem(KEY))}catch(e){}S=d||o||fresh();S.items.forEach(i=>{if(i.parts==null)i.parts=PARTS[i.id]||''});render()}
+try{const o=indexedDB.open(KEY,1);o.onupgradeneeded=()=>o.result.createObjectStore('kv');o.onsuccess=()=>{DB=o.result;const g=store('readonly').get(KEY);g.onsuccess=()=>start(g.result);g.onerror=fail};o.onerror=()=>{start();fail()}}catch(e){start();fail()}
+</script><script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');navigator.storage&&navigator.storage.persist&&navigator.storage.persist()</script></body></html>
